@@ -283,156 +283,107 @@ function makeFloorGridTexture(maxAnisotropy) {
   return t;
 }
 
-// ─── Wayfinder totem canvas: class name big + bold (Aspect ratio: 560x1840 -> 1:3.2857) ───
-function makeWayfinderCanvas(className) {
-  const W = 560, H = 1840;
+// ─── Wall-mounted class information board ───────────────────────────────────
+function classDescription(className) {
+  const key = (className || '').trim().toLowerCase();
+  if (key.includes('illustrat') || key.includes('ilustrasi')) {
+    return 'Illustration is the art of communicating ideas, stories, and information through images. It combines drawing, visual research, composition, and personal style to create pictures that inform, explain, or evoke a feeling.';
+  }
+  if (key.includes('advertising') && key.includes('photograph') || key.includes('fotografi iklan')) {
+    return 'Advertising photography uses carefully planned images to introduce products, communicate a brand message, and influence an audience. Lighting, styling, composition, and visual storytelling work together to make an idea memorable.';
+  }
+  if (key.includes('photograph') || key.includes('fotografi')) {
+    return 'Photography is the practice of creating images with light. It explores framing, timing, perspective, lighting, and visual storytelling to document the world or express an idea.';
+  }
+  if (key.includes('typograph') || key.includes('tipografi')) {
+    return 'Typography is the art and practice of arranging type. Letterforms, spacing, hierarchy, and composition work together to make written information clear, expressive, and visually engaging.';
+  }
+  return 'Explore this subject through the artworks displayed in the room. Each work offers a different approach to visual communication, creative experimentation, and the ideas behind the discipline.';
+}
+
+function hexToHsl(hex) {
+  const n = parseInt((hex || '#dcd6f7').replace('#', ''), 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0, l = (max + min) / 2, sat = 0;
+  if (d) {
+    sat = d / (1 - Math.abs(2 * l - 1));
+    switch (max) {
+      case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break;
+      case g: h = ((b - r) / d + 2) / 6; break;
+      default: h = ((r - g) / d + 4) / 6;
+    }
+  }
+  return [h, sat, l];
+}
+
+function complementaryPastel(hex) {
+  const [h, s] = hexToHsl(hex);
+  const hh = (h + 0.5) % 1;
+  const ss = Math.max(0.24, Math.min(0.42, s * 0.78));
+  const ll = 0.86;
+  const a = ss * Math.min(ll, 1 - ll);
+  const f = n => {
+    const k = (n + hh * 12) % 12;
+    const color = ll - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(255 * color).toString(16).padStart(2, '0');
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+
+function makeInformationBoardCanvas(className, boardColor) {
+  const W = 1600, H = 900;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-
-  ctx.clearRect(0, 0, W, H);
-
-  // Sleek dark museum monolith panel background
-  ctx.fillStyle = '#141416';
+  const bg = boardColor || '#dcefe9';
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle interior frame
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(18, 18, W - 36, H - 36);
+  // Quiet editorial layout: generous margins, fine border, and restrained accent.
+  ctx.strokeStyle = 'rgba(38, 43, 42, 0.28)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(28, 28, W - 56, H - 56);
+  ctx.fillStyle = 'rgba(38, 43, 42, 0.58)';
+  ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('DKV  /  CLASS GUIDE', 92, 112);
 
-  // Top emblem: Minimalist stylized gallery beacon
-  const cx = W / 2;
-  ctx.strokeStyle = '#c5a059'; // warm champagne gold
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(cx, 130, 22, 0, Math.PI * 2);
-  ctx.stroke();
+  const title = (className || 'Exhibition').trim();
+  let titleSize = 112;
+  ctx.font = `700 ${titleSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  while (ctx.measureText(title).width > W - 190 && titleSize > 64) {
+    titleSize -= 4;
+    ctx.font = `700 ${titleSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  }
+  ctx.fillStyle = '#202522';
+  ctx.fillText(title, 92, 300, W - 184);
 
-  ctx.fillStyle = '#c5a059';
-  ctx.beginPath();
-  ctx.arc(cx, 130, 7, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillStyle = 'rgba(32, 37, 34, 0.58)';
+  ctx.fillRect(92, 354, 150, 8);
 
-  // Top header text
-  ctx.fillStyle = '#a1a1aa';
-  ctx.font = '600 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('VIRTUAL ARCHIVE · DKV', cx, 185);
-
-  // Divider
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(60, 230); ctx.lineTo(W - 60, 230);
-  ctx.stroke();
-
-  // "CURRENT EXHIBITION" badge
-  const badgeY = 320;
-  ctx.fillStyle = 'rgba(197, 160, 89, 0.14)';
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(cx - 115, badgeY - 20, 230, 40, 20);
-  else ctx.rect(cx - 115, badgeY - 20, 230, 40);
-  ctx.fill();
-
-  ctx.strokeStyle = '#c5a059';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#d4af37';
-  ctx.font = 'bold 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('CURRENT EXHIBITION', cx, badgeY);
-
-  // Main Class Name in Bold, Clean Typography (dynamically word-wrapped so it never stretches or truncates)
-  const cleanName = (className || 'Exhibition Hall').toUpperCase();
-  const words = cleanName.split(' ');
+  ctx.fillStyle = '#303733';
+  ctx.font = '400 42px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  const paragraph = classDescription(title);
+  const words = paragraph.split(/\s+/);
   const lines = [];
-  let currentLine = '';
-
-  let fontSize = 50;
-  ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-
+  let line = '';
+  const maxWidth = W - 190;
   for (const word of words) {
-    const testLine = currentLine ? `${currentLine} ${word}` : word;
-    if (ctx.measureText(testLine).width > W - 80) {
-      if (currentLine) lines.push(currentLine);
-      currentLine = word;
-    } else {
-      currentLine = testLine;
-    }
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else line = candidate;
   }
-  if (currentLine) lines.push(currentLine);
+  if (line) lines.push(line);
+  const lineHeight = 62;
+  lines.slice(0, 5).forEach((text, i) => ctx.fillText(text, 92, 470 + i * lineHeight));
 
-  while (lines.some(l => ctx.measureText(l).width > W - 70) && fontSize > 26) {
-    fontSize -= 2;
-    ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  }
-
-  const nameStartY = 500;
-  const lineSpacing = fontSize * 1.25;
-  ctx.fillStyle = '#ffffff';
-
-  lines.forEach((l, i) => {
-    ctx.fillText(l, cx, nameStartY + i * lineSpacing);
-  });
-
-  const lastLineY = nameStartY + (lines.length - 1) * lineSpacing;
-
-  // Gold accent bar below class name
-  const accentY = lastLineY + 55;
-  ctx.fillStyle = '#c5a059';
-  ctx.fillRect(cx - 45, accentY, 90, 4);
-
-  // Minimalist floorplan compass glyph
-  const glyphY = accentY + 230;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(cx, glyphY, 65, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Subtle crosshair
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath();
-  ctx.moveTo(cx - 90, glyphY); ctx.lineTo(cx + 90, glyphY);
-  ctx.moveTo(cx, glyphY - 90); ctx.lineTo(cx, glyphY + 90);
-  ctx.stroke();
-
-  // 4 cardinal gallery door indicators
-  ctx.fillStyle = '#c5a059';
-  [
-    [cx, glyphY - 65], // North
-    [cx + 65, glyphY], // East
-    [cx, glyphY + 65], // South
-    [cx - 65, glyphY]  // West
-  ].forEach(([px, py]) => {
-    ctx.beginPath();
-    ctx.arc(px, py, 4, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Navigation instructions
-  const guideY = glyphY + 220;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('INTERACTIVE GALLERY', cx, guideY);
-
-  ctx.fillStyle = '#8e8e93';
-  ctx.font = '16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Walk up to any artwork to inspect', cx, guideY + 32);
-  ctx.fillText('Look for overhead door signs to navigate', cx, guideY + 58);
-
-  // Subtle bottom footer
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-  ctx.beginPath();
-  ctx.moveTo(60, H - 120); ctx.lineTo(W - 60, H - 120);
-  ctx.stroke();
-
-  ctx.fillStyle = '#52525b';
-  ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('DKV CURATED EXHIBITION · ROOM WAYFINDER', cx, H - 75);
-
+  ctx.fillStyle = 'rgba(32, 37, 34, 0.52)';
+  ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('SELECTED STUDENT WORKS', 92, H - 88);
   return c;
 }
 
@@ -600,7 +551,7 @@ export class ArchitecturalGallery {
 
       this.buildWalls(room, entry, H, wallMat);
       this.createFloatingLighting(room, entry.W, entry.D);
-      this.addRoomDecor(room, entry, cls.name);
+      this.addRoomDecor(room, entry, cls.name, pastelHex);
 
       // Sign on top of exit door leading to next room
       const nextCi = (entry.ci + 1) % this.classes.length;
@@ -653,14 +604,11 @@ export class ArchitecturalGallery {
     room.add(lightGroup);
   }
 
-  /**
-   * Add room decorations: architectural plants in corners and central minimalist wayfinder totem.
-   * (Artwork picture lamps are mounted directly above every artwork).
-   */
-  addRoomDecor(room, entry, className) {
+  /** Add corner plants and a large wall-mounted class information board. */
+  addRoomDecor(room, entry, className, roomColor) {
     const { W, D } = entry;
     this._addCornerPlants(room, W, D);
-    this._addWayfinderTotem(room, className);
+    this._addInformationBoard(room, entry, className, roomColor);
   }
 
   _addCornerPlants(room, W, D) {
@@ -813,68 +761,55 @@ export class ArchitecturalGallery {
     }
   }
 
-  _addWayfinderTotem(room, className) {
-    const g = new THREE.Group();
-    g.position.set(0, 0, 0);
+  _addInformationBoard(room, entry, className, roomColor) {
+    const { W, D, exit } = entry;
+    // Use a wall without a doorway. The board sits above the artwork sightline.
+    let side = exit.side === 'N' ? 'W' : 'N';
+    const length = side === 'N' ? W : D;
+    const boardW = Math.min(5.8, Math.max(3.8, length - 2.0));
+    const boardH = 3.25;
+    const boardY = 5.45;
+    const boardColor = complementaryPastel(roomColor);
 
-    const totemW = 0.64;
-    const totemH = 2.18;
-    const totemD = 0.12;
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xf7f5ef, roughness: 0.42, metalness: 0.08 });
+    const backMat = new THREE.MeshStandardMaterial({ color: 0x4a4944, roughness: 0.55 });
+    const board = new THREE.Group();
+    if (side === 'N') {
+      board.position.set(0, boardY, -D / 2 + 0.10);
+      board.rotation.y = 0; // faces into the room (+Z)
+    } else {
+      board.position.set(-W / 2 + 0.10, boardY, 0);
+      board.rotation.y = Math.PI / 2; // faces into the room (+X)
+    }
 
-    // 1. Recessed dark floor reveal / shadow-gap base
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f0f12, roughness: 0.5 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.08), baseMat);
-    base.position.y = 0.025;
-    g.add(base);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.16, boardH + 0.16, 0.12), backMat);
+    board.add(back);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(boardW, boardH), new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(makeInformationBoardCanvas(className, boardColor))
+    }));
+    face.material.map.colorSpace = THREE.SRGBColorSpace;
+    face.position.z = 0.066;
+    board.add(face);
 
-    // 2. Minimalist Monolith Body: Deep matte charcoal basalt
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.32,
-      metalness: 0.15
-    });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(totemW, totemH, totemD), bodyMat);
-    body.position.y = 0.05 + totemH / 2;
-    g.add(body);
+    // Slim pale frame and two discreet hanging brackets.
+    const rails = [
+      [boardW + 0.16, 0.07, 0.15, 0, boardH / 2 + 0.04],
+      [boardW + 0.16, 0.07, 0.15, 0, -boardH / 2 - 0.04],
+      [0.07, boardH, 0.15, -boardW / 2 - 0.04, 0],
+      [0.07, boardH, 0.15, boardW / 2 + 0.04, 0]
+    ];
+    for (const [rw, rh, rd, x, y] of rails) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), frameMat);
+      rail.position.set(x, y, 0.02);
+      board.add(rail);
+    }
+    for (const x of [-boardW * 0.32, boardW * 0.32]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.28, 0.12), frameMat);
+      bracket.position.set(x, boardH / 2 + 0.18, -0.015);
+      board.add(bracket);
+    }
 
-    // 3. Top brushed titanium metal cap
-    const capMat = new THREE.MeshStandardMaterial({
-      color: 0x27272a,
-      roughness: 0.2,
-      metalness: 0.6
-    });
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(totemW + 0.006, 0.015, totemD + 0.006), capMat);
-    cap.position.y = 0.05 + totemH + 0.0075;
-    g.add(cap);
-
-    // 4. Front & Back Wayfinding Panels (EXACT Aspect Ratio: 0.56 / 1.84 matches 560x1840 canvas)
-    const panelW = 0.56;
-    const panelH = 1.84;
-    const tex = new THREE.CanvasTexture(makeWayfinderCanvas(className));
-    tex.colorSpace = THREE.SRGBColorSpace;
-
-    const faceGeo = new THREE.PlaneGeometry(panelW, panelH);
-    const faceMat = new THREE.MeshBasicMaterial({ map: tex });
-
-    const faceZ = totemD / 2 + 0.002;
-
-    // Front face (facing South / entry)
-    const frontFace = new THREE.Mesh(faceGeo, faceMat);
-    frontFace.position.set(0, 0.05 + totemH / 2, faceZ);
-    g.add(frontFace);
-
-    // Back face (facing North / exit)
-    const backFace = new THREE.Mesh(faceGeo, faceMat);
-    backFace.position.set(0, 0.05 + totemH / 2, -faceZ);
-    backFace.rotation.y = Math.PI;
-    g.add(backFace);
-
-    // Subtle warm ambient floor glow at base
-    const totemLight = new THREE.PointLight(0xfff5ea, 5, 5, 2.0);
-    totemLight.position.set(0, 1.4, 0);
-    g.add(totemLight);
-
-    room.add(g);
+    room.add(board);
   }
 
   /**
@@ -1728,7 +1663,7 @@ export class ArchitecturalGallery {
 
       if (mx || mz) {
         const len = Math.hypot(mx, mz);
-        const speed = 0.085;
+        const speed = 0.255; // 3x the previous walking speed
         const nx = this.playerPos[0] + mx / len * speed;
         const nz = this.playerPos[1] + mz / len * speed;
 
