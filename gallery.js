@@ -8,7 +8,19 @@ import {
 } from './gallery-layout.js';
 
 const MAX_ARTWORKS_3D = 80;
-const CONCURRENT_MODELS = 3;
+
+// Stream expensive assets around the visitor instead of keeping every file in
+// GPU memory for the entire session. Artwork remains in the scene and reloads
+// automatically when the visitor returns to it.
+const ASSET_LOAD_RADIUS = 42;
+const ASSET_UNLOAD_RADIUS = 58;
+const MAX_ACTIVE_3D_MODELS = 4;
+const MAX_CONCURRENT_MODEL_LOADS = 2;
+const MAX_ACTIVE_ART_TEXTURES = 20;
+const MAX_CONCURRENT_ART_TEXTURES = 2;
+const ASSET_UPDATE_INTERVAL_MS = 400;
+const MAX_ART_TEXTURE_SIZE = 1536;
+const MAX_MODEL_TEXTURE_SIZE = 1536;
 
 // model-viewer supports compressed GLB files automatically. Three.js does not:
 // explicitly register the same common geometry decoders for the gallery.
@@ -391,6 +403,76 @@ function makeBlobTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+// Resize decoded images before they are uploaded to the GPU. This keeps the
+// original artwork/model appearance while avoiding enormous 4K/8K GPU textures.
+function limitTextureResolution(texture, maxSize, resizedImageCache = null) {
+  if (!texture || !texture.image) return null;
+  const image = texture.image;
+  const width = image.naturalWidth || image.videoWidth || image.width || 0;
+  const height = image.naturalHeight || image.videoHeight || image.height || 0;
+  if (!width || !height || Math.max(width, height) <= maxSize) return null;
+  if (resizedImageCache && resizedImageCache.has(image)) {
+    texture.image = resizedImageCache.get(image);
+    texture.needsUpdate = true;
+    return image;
+  }
+
+  const scale = maxSize / Math.max(width, height);
+  const targetWidth = Math.max(1, Math.round(width * scale));
+  const targetHeight = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+  if (resizedImageCache) resizedImageCache.set(image, canvas);
+  texture.image = canvas;
+  texture.needsUpdate = true;
+  return image;
+}
+
+// Explicitly release GPU allocations when a streamed model/artwork moves out
+// of range or the gallery is closed.
+function disposeObjectResources(root) {
+  if (!root) return;
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  const imageBitmaps = new Set();
+
+  root.traverse(object => {
+    if (object.geometry) geometries.add(object.geometry);
+    const objectMaterials = Array.isArray(object.material)
+      ? object.material
+      : object.material ? [object.material] : [];
+    for (const material of objectMaterials) {
+      if (!material) continue;
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value && value.isTexture) textures.add(value);
+      }
+      if (material.uniforms) {
+        for (const uniform of Object.values(material.uniforms)) {
+          const value = uniform && uniform.value;
+          if (value && value.isTexture) textures.add(value);
+        }
+      }
+    }
+  });
+
+  for (const texture of textures) {
+    const image = texture.image;
+    if (image && typeof image.close === 'function') imageBitmaps.add(image);
+    texture.dispose();
+  }
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) material.dispose();
+  for (const bitmap of imageBitmaps) {
+    try { bitmap.close(); } catch (_) { /* already released */ }
+  }
+}
+
 export class ArchitecturalGallery {
   constructor(containerEl, onSelectArtwork) {
     this.container = containerEl;
@@ -421,6 +503,13 @@ export class ArchitecturalGallery {
     this._controller = null;
     this.isTransitioning = false;
     this._generation = 0;
+    this._disposed = false;
+    this._modelTasks = [];
+    this._artTextureTasks = [];
+    this._assetWorldPosition = new THREE.Vector3();
+    this._lastAssetUpdate = 0;
+    this._activeArtworkTextureLoads = 0;
+    this._textureLoader = new THREE.TextureLoader();
   }
 
   async init() {
@@ -435,7 +524,7 @@ export class ArchitecturalGallery {
 
     const isSmallScreen = window.matchMedia('(max-width: 767px)').matches;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSmallScreen ? 1.25 : 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSmallScreen ? 1.0 : 1.25));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -506,6 +595,7 @@ export class ArchitecturalGallery {
     const plaqueTextures = new Map();
     const wallMaterials = new Map();
     const modelQueue = [];
+    const artTextureQueue = [];
 
     for (let i = 0; i < total; i++) {
       const entry = entries[i];
@@ -557,7 +647,7 @@ export class ArchitecturalGallery {
         const slot = slots[idx];
         if (!slot) return;
         if (slot.is2D) {
-          this.createWallFramedArtwork(room, slot, art, plaqueGeo, plaqueTextures);
+          this.createWallFramedArtwork(room, slot, art, plaqueGeo, plaqueTextures, artTextureQueue);
           this._addRopeBarrier(room, slot);
         } else {
           this.createPedestal(room, slot, art, pedestalGeo, pedestalMat, plaqueGeo, plaqueTextures, modelQueue);
@@ -568,7 +658,11 @@ export class ArchitecturalGallery {
     }
 
     this.buildCorridors(this.plan.corridors, floorMat);
-    if (modelQueue.length) this._loadModelsInBackground(modelQueue);
+
+    // Assets are loaded by proximity in animate(); all artwork objects and
+    // pedestals remain present, so navigation and selection are unchanged.
+    this._modelTasks = modelQueue;
+    this._artTextureTasks = artTextureQueue;
   }
 
   addCeiling(room, entry, height) {
@@ -1349,7 +1443,7 @@ export class ArchitecturalGallery {
    * 2D Artwork Frame Generator with Aspect Ratio Preservation
    * Prevents stretching or squishing by inspecting texture dimensions.
    */
-  createWallFramedArtwork(group, slot, art, plaqueGeometry, plaqueCache) {
+  createWallFramedArtwork(group, slot, art, plaqueGeometry, plaqueCache, textureQueue) {
     const artGroup = new THREE.Group();
     artGroup.position.set(slot.x, 2.2, slot.z);
     artGroup.rotation.y = slot.yaw;
@@ -1451,28 +1545,15 @@ export class ArchitecturalGallery {
     };
 
     if (art.thumbnail) {
-      new THREE.TextureLoader().load(
-        art.thumbnail,
-        (texture) => {
-          texture.colorSpace = THREE.SRGBColorSpace;
-          canvasMat.map = texture;
-          canvasMat.needsUpdate = true;
-          const img = texture.image;
-          if (img && img.width && img.height) {
-            updateFrameDimensions(img.width / img.height);
-          } else {
-            updateFrameDimensions(512 / 640);
-          }
-        },
-        undefined,
-        () => {
-          const fallbackTex = new THREE.CanvasTexture(make2DArtworkCanvas(art));
-          fallbackTex.colorSpace = THREE.SRGBColorSpace;
-          canvasMat.map = fallbackTex;
-          canvasMat.needsUpdate = true;
-          updateFrameDimensions(512 / 640);
-        }
-      );
+      // Keep the canvas lightweight until this wall is close to the visitor.
+      textureQueue.push({
+        group: artGroup,
+        art,
+        material: canvasMat,
+        updateFrameDimensions,
+        state: 'unloaded',
+        texture: null
+      });
     } else {
       const canvasTex = new THREE.CanvasTexture(make2DArtworkCanvas(art));
       canvasTex.colorSpace = THREE.SRGBColorSpace;
@@ -1487,7 +1568,7 @@ export class ArchitecturalGallery {
     const pedestalGroup = new THREE.Group();
     pedestalGroup.position.set(slot.x, 0, slot.z);
     pedestalGroup.rotation.y = slot.yaw;
-    pedestalGroup.userData = { art };
+    pedestalGroup.userData = { art, loadedModel: null };
 
     const pedestal = new THREE.Mesh(pedestalGeometry, pedestalMaterial);
     pedestal.position.y = 0.55;
@@ -1535,12 +1616,178 @@ export class ArchitecturalGallery {
 
     pedestalGroup.add(spotFixture);
 
-    modelQueue.push({ group: pedestalGroup, art });
+    modelQueue.push({ group: pedestalGroup, art, state: 'unloaded' });
     group.add(pedestalGroup);
   }
 
-  async loadModel(group, art) {
+  _taskDistanceSquared(task) {
+    task.group.getWorldPosition(this._assetWorldPosition);
+    const dx = this._assetWorldPosition.x - this.playerPos[0];
+    const dz = this._assetWorldPosition.z - this.playerPos[1];
+    return dx * dx + dz * dz;
+  }
+
+  _unloadModel(task) {
+    const model = task.group.userData && task.group.userData.loadedModel;
+    if (model) {
+      task.group.remove(model);
+      task.group.userData.loadedModel = null;
+      disposeObjectResources(model);
+    }
+    if (task.state !== 'failed') task.state = 'unloaded';
+  }
+
+  _unloadArtworkTexture(task) {
+    const texture = task.texture || task.material.map;
+    if (texture) {
+      task.material.map = null;
+      task.material.needsUpdate = true;
+      texture.dispose();
+      const image = texture.image;
+      if (image && typeof image.close === 'function') {
+        try { image.close(); } catch (_) { /* already released */ }
+      }
+    }
+    task.texture = null;
+    if (task.state !== 'failed') task.state = 'unloaded';
+  }
+
+  _updateNearbyAssets(force = false) {
+    if (this._disposed || !this.scene) return;
+    const now = Date.now();
+    if (!force && now - this._lastAssetUpdate < ASSET_UPDATE_INTERVAL_MS) return;
+    this._lastAssetUpdate = now;
+
+    const loadRadiusSq = ASSET_LOAD_RADIUS * ASSET_LOAD_RADIUS;
+    const unloadRadiusSq = ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS;
+
+    // 3D models: retain only the nearest few, and dispose those left behind.
+    const modelItems = this._modelTasks
+      .map(task => ({ task, distanceSq: this._taskDistanceSquared(task) }))
+      .sort((a, b) => a.distanceSq - b.distanceSq);
+
+    let keptModels = 0;
+    for (const item of modelItems) {
+      const task = item.task;
+      if (task.state !== 'loaded') continue;
+      if (item.distanceSq > unloadRadiusSq || keptModels >= MAX_ACTIVE_3D_MODELS) {
+        this._unloadModel(task);
+      } else {
+        keptModels++;
+      }
+    }
+
+    let activeModels = this._modelTasks.filter(task =>
+      task.state === 'loaded' || task.state === 'loading'
+    ).length;
+    let loadingModels = this._modelTasks.filter(task => task.state === 'loading').length;
+    for (const item of modelItems) {
+      if (activeModels >= MAX_ACTIVE_3D_MODELS || loadingModels >= MAX_CONCURRENT_MODEL_LOADS) break;
+      if (item.distanceSq > loadRadiusSq || item.task.state !== 'unloaded') continue;
+      const task = item.task;
+      task.state = 'loading';
+      activeModels++;
+      loadingModels++;
+      this.loadModel(task).then(ok => {
+        if (!ok && task.state === 'loading') task.state = 'failed';
+        this._lastAssetUpdate = 0;
+      }).catch(error => {
+        console.error(`[3D gallery] Could not load "${task.art.title}".`, error);
+        if (task.state === 'loading') task.state = 'failed';
+        this._lastAssetUpdate = 0;
+      });
+    }
+
+    // 2D artwork images use the same proximity policy, with a modest resident cap.
+    const textureItems = this._artTextureTasks
+      .map(task => ({ task, distanceSq: this._taskDistanceSquared(task) }))
+      .sort((a, b) => a.distanceSq - b.distanceSq);
+
+    let keptTextures = 0;
+    for (const item of textureItems) {
+      const task = item.task;
+      // Failed downloads use a tiny generated fallback; keep that lightweight
+      // fallback resident so it does not become a permanently blank frame.
+      if (task.state !== 'loaded') continue;
+      if (item.distanceSq > unloadRadiusSq || keptTextures >= MAX_ACTIVE_ART_TEXTURES) {
+        this._unloadArtworkTexture(task);
+      } else if (task.texture || task.material.map) {
+        keptTextures++;
+      }
+    }
+
+    let loadingTextures = this._artTextureTasks.filter(task => task.state === 'loading').length;
+    let residentTextures = textureItems.filter(({ task }) =>
+      task.state === 'loaded' && !!(task.texture || task.material.map)
+    ).length;
+    for (const item of textureItems) {
+      if (residentTextures + loadingTextures >= MAX_ACTIVE_ART_TEXTURES) break;
+      if (loadingTextures >= MAX_CONCURRENT_ART_TEXTURES) break;
+      if (item.distanceSq > loadRadiusSq || item.task.state !== 'unloaded') continue;
+      item.task.state = 'loading';
+      loadingTextures++;
+      this._loadArtworkTexture(item.task);
+    }
+  }
+
+  _loadArtworkTexture(task) {
     const generation = this._generation;
+    this._textureLoader.load(
+      task.art.thumbnail,
+      texture => {
+        if (this._disposed || generation !== this._generation) {
+          texture.dispose();
+          task.state = 'unloaded';
+          return;
+        }
+
+        // A visitor may have walked away while the image was downloading.
+        if (this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+          texture.dispose();
+          task.state = 'unloaded';
+          this._lastAssetUpdate = 0;
+          return;
+        }
+
+        limitTextureResolution(texture, MAX_ART_TEXTURE_SIZE);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        task.texture = texture;
+        task.material.map = texture;
+        task.material.needsUpdate = true;
+        const image = texture.image;
+        task.updateFrameDimensions(image && image.width && image.height
+          ? image.width / image.height
+          : 512 / 640);
+        task.state = 'loaded';
+        this._lastAssetUpdate = 0;
+      },
+      undefined,
+      error => {
+        if (this._disposed || generation !== this._generation) {
+          task.state = 'unloaded';
+          return;
+        }
+        console.warn(`[3D gallery] Artwork image unavailable for "${task.art.title}"; using its text fallback.`, error);
+        if (this._taskDistanceSquared(task) <= ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+          const fallback = new THREE.CanvasTexture(make2DArtworkCanvas(task.art));
+          fallback.colorSpace = THREE.SRGBColorSpace;
+          task.texture = fallback;
+          task.material.map = fallback;
+          task.material.needsUpdate = true;
+          task.updateFrameDimensions(512 / 640);
+          task.state = 'failed';
+        } else {
+          task.state = 'unloaded';
+        }
+        this._lastAssetUpdate = 0;
+      }
+    );
+  }
+
+  async loadModel(task) {
+    const generation = this._generation;
+    const { group, art } = task;
     let url = art.modelUrl || '';
     let objectUrl = null;
 
@@ -1565,8 +1812,19 @@ export class ArchitecturalGallery {
       }
     };
 
+    if (this._disposed || generation !== this._generation) {
+      release();
+      task.state = 'unloaded';
+      return false;
+    }
+    if (this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+      release();
+      task.state = 'unloaded';
+      return false;
+    }
     if (!url) {
       console.error(`[3D gallery] No GLB file is available for "${art.title}" (id: ${art.id}).`);
+      task.state = 'failed';
       return false;
     }
 
@@ -1578,18 +1836,46 @@ export class ArchitecturalGallery {
       loader.load(
         url,
         gltf => {
-          if (this._generation !== generation) {
+          if (this._disposed || this._generation !== generation) {
+            if (gltf.scene) disposeObjectResources(gltf.scene);
             release();
+            task.state = 'unloaded';
             resolve(false);
             return;
           }
 
+          const model = gltf.scene;
           try {
-            const model = gltf.scene;
             if (!model) throw new Error('The GLB does not contain a scene.');
 
-            // Compute the original bounds, then normalize the model to a
-            // predictable gallery size regardless of its export units.
+            // Clamp large embedded maps before their first GPU upload. Reuse
+            // each resized source image and close the original ImageBitmap once
+            // every texture referencing it has been redirected to the smaller copy.
+            const resizedImages = new Map();
+            const originalBitmaps = new Set();
+            model.traverse(object => {
+              const materials = Array.isArray(object.material)
+                ? object.material
+                : object.material ? [object.material] : [];
+              for (const material of materials) {
+                for (const value of Object.values(material)) {
+                  if (value && value.isTexture) {
+                    const originalImage = limitTextureResolution(
+                      value, MAX_MODEL_TEXTURE_SIZE, resizedImages
+                    );
+                    if (originalImage && typeof originalImage.close === 'function') {
+                      originalBitmaps.add(originalImage);
+                    }
+                    value.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+                  }
+                }
+              }
+            });
+            for (const bitmap of originalBitmaps) {
+              try { bitmap.close(); } catch (_) { /* already released */ }
+            }
+
+            // Normalize to the same predictable pedestal size as before.
             model.updateMatrixWorld(true);
             const originalBox = new THREE.Box3().setFromObject(model);
             if (originalBox.isEmpty()) throw new Error('The GLB contains no visible geometry.');
@@ -1603,53 +1889,49 @@ export class ArchitecturalGallery {
 
             model.scale.multiplyScalar(1.1 / maxDim);
             model.updateMatrixWorld(true);
-
             const normalizedBox = new THREE.Box3().setFromObject(model);
             if (normalizedBox.isEmpty()) throw new Error('The GLB has no renderable geometry after scaling.');
 
             const center = new THREE.Vector3();
             normalizedBox.getCenter(center);
-
-            // Pedestal top is at Y=1.1. Center the model horizontally and
-            // place its lowest point directly on that surface.
             model.position.x -= center.x;
             model.position.z -= center.z;
             model.position.y += 1.1 - normalizedBox.min.y;
             model.updateMatrixWorld(true);
 
+            // Do not attach a model if the visitor has already moved away.
+            if (this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+              disposeObjectResources(model);
+              task.state = 'unloaded';
+              release();
+              resolve(false);
+              this._lastAssetUpdate = 0;
+              return;
+            }
+
             group.add(model);
+            group.userData.loadedModel = model;
+            task.state = 'loaded';
             release();
             resolve(true);
+            this._lastAssetUpdate = 0;
           } catch (error) {
+            if (model) disposeObjectResources(model);
             console.error(`[3D gallery] Could not prepare "${art.title}" for its pedestal.`, error);
             release();
+            task.state = 'failed';
             resolve(false);
           }
         },
-        progress => {
-          if (progress && progress.total > 0) {
-            // Keep progress available for debugging without spamming the UI.
-          }
-        },
+        undefined,
         error => {
           console.error(`[3D gallery] GLB load failed for "${art.title}". URL: ${url}`, error);
           release();
+          task.state = 'failed';
           resolve(false);
         }
       );
     });
-  }
-
-  _loadModelsInBackground(queue) {
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < queue.length) {
-        const task = queue[cursor++];
-        await this.loadModel(task.group, task.art);
-        await new Promise(r => setTimeout(r, 0));
-      }
-    };
-    for (let i = 0; i < Math.min(CONCURRENT_MODELS, queue.length); i++) worker();
   }
 
   computePath(fromIndex, toIndex) {
@@ -1952,6 +2234,7 @@ export class ArchitecturalGallery {
       this.camera.position.z + forward[1] * pitchCos
     );
 
+    this._updateNearbyAssets();
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1960,12 +2243,27 @@ export class ArchitecturalGallery {
   dispose() {
     this._generation++;
     this._running = false;
+    this._disposed = true;
     if (this._controller) this._controller.abort();
+
+    // Dispose every unique geometry/material/texture, including assets still
+    // resident in the current room. In-flight downloads self-discard by generation.
+    if (this.scene) {
+      disposeObjectResources(this.scene);
+      this.scene.clear();
+    }
+    this._modelTasks.length = 0;
+    this._artTextureTasks.length = 0;
+
     if (this.renderer) {
+      if (this.renderer.renderLists) this.renderer.renderLists.dispose();
       this.renderer.dispose();
+      this.renderer.forceContextLoss();
       if (this.renderer.domElement && this.renderer.domElement.parentNode) {
         this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
       }
+      this.renderer = null;
     }
+    this.scene = null;
   }
 }
