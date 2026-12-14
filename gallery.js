@@ -59,23 +59,11 @@ function makeSignCanvas(className, isExit = true) {
   ctx.lineJoin = 'round';
 
   const cx = 72, cy = H / 2;
-  if (isExit) {
-    // Next room forward arrow
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + 34); ctx.lineTo(cx, cy - 34); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - 20, cy - 14); ctx.lineTo(cx, cy - 36); ctx.lineTo(cx + 20, cy - 14); ctx.stroke();
-  } else {
-    // Previous room return arrow
-    ctx.beginPath();
-    ctx.moveTo(cx + 16, cy + 30);
-    ctx.lineTo(cx + 16, cy - 8);
-    ctx.arc(cx, cy - 8, 16, 0, Math.PI, true);
-    ctx.lineTo(cx - 16, cy + 30);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - 28, cy + 16); ctx.lineTo(cx - 16, cy + 32); ctx.lineTo(cx - 4, cy + 16); ctx.stroke();
-  }
+  // Use the same straight-ahead arrow above both doorways.
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 34); ctx.lineTo(cx, cy - 34); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 20, cy - 14); ctx.lineTo(cx, cy - 36); ctx.lineTo(cx + 20, cy - 14); ctx.stroke();
 
   const textX = 135;
   const textMaxW = W - textX - 32;
@@ -681,23 +669,23 @@ export class ArchitecturalGallery {
     const boardColor = complementaryPastel(roomColor);
     this._addCornerPlants(room, W, D);
     this._addInformationBoard(room, entry, className, boardColor);
-    this._addSeating(room, entry, boardColor);
+    this._addSeating(room, entry, roomColor);
     this._addClassSculpture(room, className, boardColor);
   }
 
-  _addSeating(room, entry, boardColor) {
+  _addSeating(room, entry, roomColor) {
     // Two simple backless benches sit to either side of the central display.
     const offset = Math.min(entry.W * 0.27, 6.0);
-    this._createMinimalBench(room, -offset, 0, Math.PI / 2, boardColor);
-    this._createMinimalBench(room,  offset, 0, -Math.PI / 2, boardColor);
+    this._createMinimalBench(room, -offset, 0, Math.PI / 2, roomColor);
+    this._createMinimalBench(room,  offset, 0, -Math.PI / 2, roomColor);
   }
 
-  _createMinimalBench(room, x, z, yaw, boardColor) {
+  _createMinimalBench(room, x, z, yaw, roomColor) {
     const bench = new THREE.Group();
     bench.position.set(x, 0, z);
     bench.rotation.y = yaw;
 
-    const seatMat = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.82, metalness: 0.0 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: roomColor, roughness: 0.82, metalness: 0.0 });
     const legMat = new THREE.MeshStandardMaterial({ color: 0x77736c, roughness: 0.68, metalness: 0.08 });
 
     // Deliberately plain bench: one thin, flat slab on four narrow legs.
@@ -782,47 +770,74 @@ export class ArchitecturalGallery {
 
   _makeTypographySculpture(group) {
     const typeMat = new THREE.MeshStandardMaterial({ color: 0x5d568e, roughness: 0.42, metalness: 0.16 });
+
     const A = new THREE.Shape();
     A.moveTo(-0.48, 0); A.lineTo(-0.06, 1.48); A.lineTo(0.48, 0);
     A.lineTo(0.27, 0); A.lineTo(0.14, 0.42); A.lineTo(-0.17, 0.42); A.lineTo(-0.29, 0); A.closePath();
-    const hole = new THREE.Path();
-    hole.moveTo(-0.105, 0.62); hole.lineTo(0.095, 0.62); hole.lineTo(-0.015, 1.02); hole.closePath();
-    A.holes.push(hole);
-    const AGeo = new THREE.ExtrudeGeometry(A, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1, curveSegments: 2 });
-    const aMesh = new THREE.Mesh(AGeo, typeMat);
-    aMesh.position.set(0.35, 0.31, -0.10);
+    const aHole = new THREE.Path();
+    aHole.moveTo(-0.105, 0.62); aHole.lineTo(0.095, 0.62); aHole.lineTo(-0.015, 1.02); aHole.closePath();
+    A.holes.push(aHole);
+    const aMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(A, {
+      depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1, curveSegments: 2
+    }), typeMat);
+    aMesh.position.set(-0.55, 0.31, -0.10);
     group.add(aMesh);
 
-    const Z = new THREE.Shape();
-    Z.moveTo(-0.42, 0); Z.lineTo(0.42, 0); Z.lineTo(0.42, 0.22);
-    Z.lineTo(-0.10, 1.26); Z.lineTo(0.42, 1.26); Z.lineTo(0.42, 1.48);
-    Z.lineTo(-0.42, 1.48); Z.lineTo(-0.42, 1.27); Z.lineTo(0.10, 0.22); Z.lineTo(-0.42, 0.22); Z.closePath();
-    const zMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(Z, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1 }), typeMat);
-    zMesh.position.set(-0.55, 0.31, -0.10);
-    group.add(zMesh);
+    // A blocky, readable B with two open counters.
+    const B = new THREE.Shape();
+    B.moveTo(-0.40, 0); B.lineTo(-0.40, 1.48); B.lineTo(0.06, 1.48);
+    B.quadraticCurveTo(0.49, 1.48, 0.49, 1.12);
+    B.quadraticCurveTo(0.49, 0.86, 0.20, 0.75);
+    B.quadraticCurveTo(0.58, 0.66, 0.58, 0.32);
+    B.quadraticCurveTo(0.58, 0, 0.10, 0);
+    B.closePath();
+
+    const upperCounter = new THREE.Path();
+    upperCounter.moveTo(-0.17, 1.25); upperCounter.lineTo(0.06, 1.25);
+    upperCounter.quadraticCurveTo(0.27, 1.25, 0.27, 1.10);
+    upperCounter.quadraticCurveTo(0.27, 0.94, 0.05, 0.94);
+    upperCounter.lineTo(-0.17, 0.94); upperCounter.closePath();
+    const lowerCounter = new THREE.Path();
+    lowerCounter.moveTo(-0.17, 0.70); lowerCounter.lineTo(0.08, 0.70);
+    lowerCounter.quadraticCurveTo(0.34, 0.70, 0.34, 0.37);
+    lowerCounter.quadraticCurveTo(0.34, 0.23, 0.08, 0.23);
+    lowerCounter.lineTo(-0.17, 0.23); lowerCounter.closePath();
+    B.holes.push(upperCounter, lowerCounter);
+
+    const bMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(B, {
+      depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1, curveSegments: 4
+    }), typeMat);
+    bMesh.position.set(0.35, 0.31, -0.10);
+    group.add(bMesh);
   }
 
   _makeEaselSculpture(group) {
     const wood = new THREE.MeshStandardMaterial({ color: 0x8b6848, roughness: 0.75 });
     const canvasFrame = new THREE.MeshStandardMaterial({ color: 0xfaf8f0, roughness: 0.7 });
+    const frontAngle = -0.18;
 
-    // Keep the easel front perfectly square and upright. Two parallel front
-    // legs and a centered rear support provide stability without a crooked look.
+    // The two front legs and the canvas share exactly the same backward lean.
     for (const x of [-0.52, 0.52]) {
       const frontLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.95, 0.075), wood);
-      frontLeg.position.set(x, 1.10, 0.10);
+      frontLeg.position.set(x, 1.10, 0.16);
+      frontLeg.rotation.x = frontAngle;
       group.add(frontLeg);
     }
-    const rearLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.78, 0.075), wood);
-    rearLeg.position.set(0, 0.96, -0.48);
+
+    // The rear support leans the opposite way, creating the triangular side profile.
+    const rearLeg = new THREE.Mesh(new THREE.BoxGeometry(0.085, 1.95, 0.085), wood);
+    rearLeg.position.set(0, 1.00, -0.18);
+    rearLeg.rotation.x = -frontAngle;
     group.add(rearLeg);
 
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.075, 0.085), wood);
-    topBar.position.set(0, 2.00, 0.10);
+    topBar.position.set(0, 2.00, 0.00);
+    topBar.rotation.x = frontAngle;
     group.add(topBar);
 
     const canvas = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.12, 0.10), canvasFrame);
-    canvas.position.set(0, 1.36, 0.18);
+    canvas.position.set(0, 1.36, 0.17);
+    canvas.rotation.x = frontAngle;
     group.add(canvas);
 
     const artCanvas = document.createElement('canvas');
@@ -836,11 +851,13 @@ export class ArchitecturalGallery {
     const artTexture = new THREE.CanvasTexture(artCanvas);
     artTexture.colorSpace = THREE.SRGBColorSpace;
     const artwork = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.98), new THREE.MeshBasicMaterial({ map: artTexture }));
-    artwork.position.set(0, 1.36, 0.236);
+    artwork.position.set(0, 1.36, 0.228);
+    artwork.rotation.x = frontAngle;
     group.add(artwork);
 
     const ledge = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.075, 0.16), wood);
-    ledge.position.set(0, 0.77, 0.20);
+    ledge.position.set(0, 0.77, 0.27);
+    ledge.rotation.x = frontAngle;
     group.add(ledge);
   }
 
