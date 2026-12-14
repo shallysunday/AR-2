@@ -686,48 +686,40 @@ export class ArchitecturalGallery {
   }
 
   _addSeating(room, entry, boardColor) {
-    // Two compact sofas sit to either side of the central display, leaving the walk-through clear.
+    // Two simple backless benches sit to either side of the central display.
     const offset = Math.min(entry.W * 0.27, 6.0);
-    this._createMinimalSofa(room, -offset, 0, Math.PI / 2, boardColor);
-    this._createMinimalSofa(room,  offset, 0, -Math.PI / 2, boardColor);
+    this._createMinimalBench(room, -offset, 0, Math.PI / 2, boardColor);
+    this._createMinimalBench(room,  offset, 0, -Math.PI / 2, boardColor);
   }
 
-  _createMinimalSofa(room, x, z, yaw, boardColor) {
-    const sofa = new THREE.Group();
-    sofa.position.set(x, 0, z);
-    sofa.rotation.y = yaw;
+  _createMinimalBench(room, x, z, yaw, boardColor) {
+    const bench = new THREE.Group();
+    bench.position.set(x, 0, z);
+    bench.rotation.y = yaw;
 
-    const upholstery = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.88, metalness: 0.0 });
-    const upholsteryLight = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.92 });
-    const plinthMat = new THREE.MeshStandardMaterial({ color: 0xddd9d1, roughness: 0.75 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.88, metalness: 0.0 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xddd9d1, roughness: 0.75 });
     const legMat = new THREE.MeshStandardMaterial({ color: 0x5b5751, roughness: 0.62, metalness: 0.12 });
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.28, 0.86), plinthMat);
-    base.position.y = 0.34;
-    sofa.add(base);
+    // A clean, flat seat: no backrest, no armrests, and no raised side pieces.
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.18, 0.72), frameMat);
+    frame.position.y = 0.39;
+    bench.add(frame);
 
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.28, 0.78), upholsteryLight);
-    seat.position.set(0, 0.61, 0.015);
-    sofa.add(seat);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.16, 0.76), seatMat);
+    seat.position.y = 0.56;
+    bench.add(seat);
 
-    const back = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.82, 0.20), upholstery);
-    back.position.set(0, 1.12, -0.31);
-    sofa.add(back);
-
+    // Four short, understated legs keep the bench visually light.
     for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.86), upholstery);
-      arm.position.set(side * 1.27, 0.82, 0.015);
-      sofa.add(arm);
-
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.28, 0.10), legMat);
-      leg.position.set(side * 1.12, 0.14, 0.28);
-      sofa.add(leg);
-      const rearLeg = leg.clone();
-      rearLeg.position.z = -0.30;
-      sofa.add(rearLeg);
+      for (const depth of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.09), legMat);
+        leg.position.set(side * 1.12, 0.19, depth * 0.25);
+        bench.add(leg);
+      }
     }
 
-    room.add(sofa);
+    room.add(bench);
   }
 
   _addClassSculpture(room, className, boardColor) {
@@ -803,7 +795,7 @@ export class ArchitecturalGallery {
     A.holes.push(hole);
     const AGeo = new THREE.ExtrudeGeometry(A, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1, curveSegments: 2 });
     const aMesh = new THREE.Mesh(AGeo, typeMat);
-    aMesh.position.set(-0.55, 0.31, -0.10);
+    aMesh.position.set(0.35, 0.31, -0.10);
     group.add(aMesh);
 
     const Z = new THREE.Shape();
@@ -811,7 +803,7 @@ export class ArchitecturalGallery {
     Z.lineTo(-0.10, 1.26); Z.lineTo(0.42, 1.26); Z.lineTo(0.42, 1.48);
     Z.lineTo(-0.42, 1.48); Z.lineTo(-0.42, 1.27); Z.lineTo(0.10, 0.22); Z.lineTo(-0.42, 0.22); Z.closePath();
     const zMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(Z, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1 }), typeMat);
-    zMesh.position.set(0.35, 0.31, -0.10);
+    zMesh.position.set(-0.55, 0.31, -0.10);
     group.add(zMesh);
   }
 
