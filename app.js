@@ -14,6 +14,16 @@
   const BUILD = 'build 8';
   let lastLoadError = '';
 
+  // Store and group translated class labels under the same canonical name as
+  // the existing sample artworks. The form can still display the Indonesian
+  // label, while archive data consistently uses `Illustration`.
+  function canonicalClassName(value) {
+    const clean = String(value || '').trim().replace(/\s+/g, ' ');
+    const key = clean.toLowerCase();
+    if (key === 'ilustrasi desain' || key === 'illustration') return 'Illustration';
+    return clean;
+  }
+
   let itemsCache = null;
   let itemsCacheTime = 0;
   const ITEMS_CACHE_TTL = 30_000;
@@ -363,7 +373,10 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          const userItems = parsed.filter(item => !item.sample);
+          const userItems = parsed.filter(item => !item.sample).map(item => ({
+            ...item,
+            className: canonicalClassName(item.className)
+          }));
           const refreshed = CFG.SHOW_SAMPLES
             ? userItems.concat(SAMPLE_ITEMS)
             : userItems;
@@ -448,7 +461,7 @@
         description: r.description,
         student: r.student,
         lecturer: r.lecturer,
-        className: r.class_name,
+        className: canonicalClassName(r.class_name),
         classCode: r.class_code,
         period: r.period,
         modelUrl: r.model_url,
@@ -486,6 +499,10 @@
       }
       if (CFG.SHOW_SAMPLES) list = list.concat(SAMPLE_ITEMS);
     }
+    list = list.map(item => ({
+      ...item,
+      className: canonicalClassName(item.className)
+    }));
     itemsCache = list;
     itemsCacheTime = Date.now();
     return list;
@@ -1207,7 +1224,7 @@
         description: fields.description,
         student: studentDisplayName,
         lecturer: fields.lecturer,
-        class_name: fields.className,
+        class_name: canonicalClassName(fields.className),
         class_code: fields.classCode,
         period: fields.period,
         model_url: is2D ? '' : publicUrl(modelPath),
@@ -1243,7 +1260,7 @@
         studentName: fields.student,
         nim: fields.nim,
         lecturer: fields.lecturer,
-        className: fields.className,
+        className: canonicalClassName(fields.className),
         classCode: fields.classCode,
         period: fields.period,
         thumbnail,
@@ -1284,7 +1301,7 @@
         student: fd.get('student').trim(),
         nim: (fd.get('nim') || '').trim(),
         period: fd.get('period').trim(),
-        className: fd.get('className').trim(),
+        className: canonicalClassName(fd.get('className')),
         classCode: (fd.get('classCode') || '').trim().toUpperCase(),
         lecturer: (fd.get('lecturer') || '').trim()
       };
