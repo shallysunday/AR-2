@@ -14,14 +14,23 @@
   const BUILD = 'build 8';
   let lastLoadError = '';
 
-  // Store and group translated class labels under the same canonical name as
-  // the existing sample artworks. The form can still display the Indonesian
-  // label, while archive data consistently uses `Illustration`.
+  // Keep localized form labels and older stored labels grouped with the
+  // canonical class names already used by the sample archive. The class-code
+  // catalogue defines Fotografi Iklan as the same class as Photography.
+  const CLASS_NAME_ALIASES = new Map([
+    ['illustration', 'Illustration'],
+    ['ilustrasi desain', 'Illustration'],
+    ['photography', 'Photography'],
+    ['fotografi', 'Photography'],
+    ['fotografi iklan', 'Photography'],
+    ['advertising photography', 'Advertising Photography'],
+    ['applied typography', 'Applied Typography'],
+    ['tipografi aplikatif', 'Applied Typography']
+  ]);
+
   function canonicalClassName(value) {
     const clean = String(value || '').trim().replace(/\s+/g, ' ');
-    const key = clean.toLowerCase();
-    if (key === 'ilustrasi desain' || key === 'illustration') return 'Illustration';
-    return clean;
+    return CLASS_NAME_ALIASES.get(clean.toLowerCase()) || clean;
   }
 
   let itemsCache = null;
@@ -934,7 +943,7 @@
        Reads from window.ARCHIVE_CONFIG.CLASS_CATALOG (in config.js)
        with fallback defaults below:
        ========================================================== */
-    const catalog = (CFG && CFG.CLASS_CATALOG) || {
+    const rawCatalog = (CFG && CFG.CLASS_CATALOG) || {
       'Illustration': {
         'Wed, 09.41': 'Aditya Hanum Widarsa S.Ds., M.Sn.',
         'Thu, 07.51': 'Riri Trinanda S.Pd., M.Sn.'
@@ -951,7 +960,7 @@
         'Mon, 07.51': 'Arif Budiman, M.Kom',
         'Tue, 7.51': 'Arif Budiman, M.Kom.'
       },
-      // Aliases for localized names if present
+      // Older/localized config keys remain supported.
       'Ilustrasi Desain': {
         'Wed, 09.41': 'Aditya Hanum Widarsa S.Ds., M.Sn.',
         'Thu, 07.51': 'Riri Trinanda S.Pd., M.Sn.'
@@ -967,10 +976,15 @@
       }
     };
 
-    const isTipografi = cls => {
-      const c = (cls || '').trim().toLowerCase();
-      return c === 'tipografi aplikatif' || c === 'applied typography';
-    };
+    // Normalize catalog keys too, so canonical form values still find class
+    // codes when config.js contains older localized class names.
+    const catalog = Object.entries(rawCatalog).reduce((result, [name, codes]) => {
+      const canonicalName = canonicalClassName(name);
+      result[canonicalName] = { ...(result[canonicalName] || {}), ...(codes || {}) };
+      return result;
+    }, {});
+
+    const isTipografi = cls => canonicalClassName(cls) === 'Applied Typography';
 
     function updateFileAcceptance() {
       const cls = classSelect.value;
