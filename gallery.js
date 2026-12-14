@@ -16,7 +16,7 @@ const galleryDracoLoader = new DRACOLoader();
 galleryDracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
 galleryDracoLoader.preload();
 const PLAQUE_W = 0.95, PLAQUE_H = 0.62;
-const TALL_WALL_H = 40;
+const TALL_WALL_H = 20;
 
 const CLASS_PASTEL_COLORS = {
   'IL101': '#F8C8DC',
@@ -550,7 +550,8 @@ export class ArchitecturalGallery {
       const wallMat = wallMaterials.get(wallKey);
 
       this.buildWalls(room, entry, H, wallMat);
-      this.createFloatingLighting(room, entry.W, entry.D);
+      this.addCeiling(room, entry, H);
+      this.createHangingLighting(room, entry.W, entry.D, H);
       this.addRoomDecor(room, entry, cls.name, pastelHex);
 
       // Sign on top of exit door leading to next room
@@ -582,33 +583,293 @@ export class ArchitecturalGallery {
     if (modelQueue.length) this._loadModelsInBackground(modelQueue);
   }
 
-  createFloatingLighting(room, W, D) {
-    const lightGroup = new THREE.Group();
-    lightGroup.position.set(0, 5.5, 0);
-
-    const ringGeo = new THREE.TorusGeometry(1.8, 0.08, 16, 48);
-    const ringMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, emissive: 0xfff5ea, emissiveIntensity: 2.2, roughness: 0.1
+  addCeiling(room, entry, height) {
+    // A real ceiling gives the pendant a visible mounting surface and closes the room.
+    const ceilingMat = new THREE.MeshStandardMaterial({
+      color: 0xf6f4ef,
+      roughness: 0.92,
+      metalness: 0.0,
+      side: THREE.DoubleSide
     });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    lightGroup.add(ring);
+    const ceiling = new THREE.Mesh(
+      new THREE.BoxGeometry(entry.W, 0.16, entry.D),
+      ceilingMat
+    );
+    ceiling.position.y = height + 0.08;
+    room.add(ceiling);
 
-    const coreGeo = new THREE.SphereGeometry(0.35, 24, 24);
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff0dd, emissiveIntensity: 2.5 });
-    lightGroup.add(new THREE.Mesh(coreGeo, coreMat));
+    // Subtle perimeter trim makes the ceiling edge read cleanly against the walls.
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xe6e2da, roughness: 0.7 });
+    const trimH = 0.12;
+    const trimD = 0.12;
+    const trims = [
+      [entry.W, trimH, trimD, 0, height - trimH / 2, -entry.D / 2 + trimD / 2],
+      [entry.W, trimH, trimD, 0, height - trimH / 2,  entry.D / 2 - trimD / 2],
+      [trimD, trimH, entry.D, -entry.W / 2 + trimD / 2, height - trimH / 2, 0],
+      [trimD, trimH, entry.D,  entry.W / 2 - trimD / 2, height - trimH / 2, 0]
+    ];
+    for (const [w, h, d, x, y, z] of trims) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trimMat);
+      mesh.position.set(x, y, z);
+      room.add(mesh);
+    }
+  }
 
-    const pointLight = new THREE.PointLight(0xfff5ea, 80, Math.max(W, D) * 2.5, 1.5);
+  createHangingLighting(room, W, D, ceilingHeight) {
+    const lightGroup = new THREE.Group();
+    // A deliberately long, fine suspension makes the fixture feel connected to the ceiling.
+    const lampY = Math.min(8.6, ceilingHeight - 2.0);
+    const cableLength = Math.max(0.5, ceilingHeight - lampY);
+
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x343438, roughness: 0.48, metalness: 0.5 });
+    const cable = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, cableLength, 8),
+      cableMat
+    );
+    cable.position.y = lampY + cableLength / 2;
+    lightGroup.add(cable);
+
+    const canopy = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.10, 16),
+      new THREE.MeshStandardMaterial({ color: 0xddd9d0, roughness: 0.45, metalness: 0.25 })
+    );
+    canopy.position.y = ceilingHeight - 0.12;
+    lightGroup.add(canopy);
+
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.035, 0.30, 10),
+      cableMat
+    );
+    stem.position.y = lampY - 0.12;
+    lightGroup.add(stem);
+
+    // Soft, shallow dome shade: a restrained contemporary pendant rather than a floating orb.
+    const shadeProfile = [
+      new THREE.Vector2(0.00, 0.00),
+      new THREE.Vector2(0.30, 0.015),
+      new THREE.Vector2(0.58, 0.10),
+      new THREE.Vector2(0.72, 0.22),
+      new THREE.Vector2(0.70, 0.30),
+      new THREE.Vector2(0.18, 0.36),
+      new THREE.Vector2(0.00, 0.36)
+    ];
+    const shade = new THREE.Mesh(
+      new THREE.LatheGeometry(shadeProfile, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf1eee6, roughness: 0.42, metalness: 0.05, side: THREE.DoubleSide })
+    );
+    shade.position.y = lampY - 0.34;
+    lightGroup.add(shade);
+
+    const diffuser = new THREE.Mesh(
+      new THREE.CircleGeometry(0.48, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfff4d8 })
+    );
+    diffuser.rotation.x = -Math.PI / 2;
+    diffuser.position.y = lampY - 0.34;
+    lightGroup.add(diffuser);
+
+    const pointLight = new THREE.PointLight(0xfff2d9, 120, Math.max(W, D) * 2.8, 1.45);
+    pointLight.position.set(0, lampY - 0.42, 0);
     lightGroup.add(pointLight);
 
     room.add(lightGroup);
   }
 
-  /** Add corner plants and a large wall-mounted class information board. */
+  /** Add corner plants, a wall-mounted class board, seating, and a class-specific sculpture. */
   addRoomDecor(room, entry, className, roomColor) {
     const { W, D } = entry;
+    const boardColor = complementaryPastel(roomColor);
     this._addCornerPlants(room, W, D);
-    this._addInformationBoard(room, entry, className, roomColor);
+    this._addInformationBoard(room, entry, className, boardColor);
+    this._addSeating(room, entry, boardColor);
+    this._addClassSculpture(room, className, boardColor);
+  }
+
+  _addSeating(room, entry, boardColor) {
+    // Two compact sofas sit to either side of the central display, leaving the walk-through clear.
+    const offset = Math.min(entry.W * 0.27, 6.0);
+    this._createMinimalSofa(room, -offset, 0, Math.PI / 2, boardColor);
+    this._createMinimalSofa(room,  offset, 0, -Math.PI / 2, boardColor);
+  }
+
+  _createMinimalSofa(room, x, z, yaw, boardColor) {
+    const sofa = new THREE.Group();
+    sofa.position.set(x, 0, z);
+    sofa.rotation.y = yaw;
+
+    const upholstery = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.88, metalness: 0.0 });
+    const upholsteryLight = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.92 });
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0xddd9d1, roughness: 0.75 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x5b5751, roughness: 0.62, metalness: 0.12 });
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.28, 0.86), plinthMat);
+    base.position.y = 0.34;
+    sofa.add(base);
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.28, 0.78), upholsteryLight);
+    seat.position.set(0, 0.61, 0.015);
+    sofa.add(seat);
+
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.82, 0.20), upholstery);
+    back.position.set(0, 1.12, -0.31);
+    sofa.add(back);
+
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.86), upholstery);
+      arm.position.set(side * 1.27, 0.82, 0.015);
+      sofa.add(arm);
+
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.28, 0.10), legMat);
+      leg.position.set(side * 1.12, 0.14, 0.28);
+      sofa.add(leg);
+      const rearLeg = leg.clone();
+      rearLeg.position.z = -0.30;
+      sofa.add(rearLeg);
+    }
+
+    room.add(sofa);
+  }
+
+  _addClassSculpture(room, className, boardColor) {
+    const key = (className || '').trim().toLowerCase();
+    let kind = null;
+    if ((key.includes('advertising') && key.includes('photograph')) || key.includes('fotografi iklan')) {
+      kind = 'advertising';
+    } else if (key.includes('illustrat') || key.includes('ilustrasi')) {
+      kind = 'illustration';
+    } else if (key.includes('typograph') || key.includes('tipografi')) {
+      kind = 'typography';
+    } else if (key.includes('photograph') || key.includes('fotografi')) {
+      kind = 'photography';
+    }
+    if (!kind) return;
+
+    const display = new THREE.Group();
+    display.position.set(0, 0, -0.55);
+
+    const boardMat = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.72 });
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e9, roughness: 0.62 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 1.45), boardMat);
+    plinth.position.y = 0.11;
+    display.add(plinth);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.57, 0.07, 1.28), plinthMat);
+    top.position.y = 0.255;
+    display.add(top);
+
+    if (kind === 'photography') this._makeCameraSculpture(display);
+    else if (kind === 'typography') this._makeTypographySculpture(display);
+    else if (kind === 'illustration') this._makeEaselSculpture(display);
+    else if (kind === 'advertising') this._makeDollarSculpture(display);
+
+    room.add(display);
+  }
+
+  _makeCameraSculpture(group) {
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x303239, roughness: 0.42, metalness: 0.28 });
+    const edgeMat = new THREE.MeshStandardMaterial({ color: 0x9da2a8, roughness: 0.35, metalness: 0.62 });
+    const lensMat = new THREE.MeshStandardMaterial({ color: 0x131a27, roughness: 0.18, metalness: 0.6 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.70, 0.46), bodyMat);
+    body.position.set(0, 0.86, 0.02);
+    group.add(body);
+
+    const prism = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.32), edgeMat);
+    prism.position.set(-0.06, 1.32, 0.02);
+    group.add(prism);
+
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.34, 0.46, 12), edgeMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(0.15, 0.88, 0.43);
+    group.add(lens);
+    const lensFront = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.035, 12), lensMat);
+    lensFront.rotation.x = Math.PI / 2;
+    lensFront.position.set(0.15, 0.88, 0.68);
+    group.add(lensFront);
+    const glass = new THREE.Mesh(new THREE.CircleGeometry(0.20, 12), new THREE.MeshBasicMaterial({ color: 0x344c61 }));
+    glass.position.set(0.15, 0.88, 0.701);
+    group.add(glass);
+
+    const flash = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.12, 0.12), new THREE.MeshStandardMaterial({ color: 0xe8e6df, roughness: 0.3 }));
+    flash.position.set(0.43, 1.30, 0.03);
+    group.add(flash);
+  }
+
+  _makeTypographySculpture(group) {
+    const typeMat = new THREE.MeshStandardMaterial({ color: 0x5d568e, roughness: 0.42, metalness: 0.16 });
+    const A = new THREE.Shape();
+    A.moveTo(-0.48, 0); A.lineTo(-0.06, 1.48); A.lineTo(0.48, 0);
+    A.lineTo(0.27, 0); A.lineTo(0.14, 0.42); A.lineTo(-0.17, 0.42); A.lineTo(-0.29, 0); A.closePath();
+    const hole = new THREE.Path();
+    hole.moveTo(-0.105, 0.62); hole.lineTo(0.095, 0.62); hole.lineTo(-0.015, 1.02); hole.closePath();
+    A.holes.push(hole);
+    const AGeo = new THREE.ExtrudeGeometry(A, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1, curveSegments: 2 });
+    const aMesh = new THREE.Mesh(AGeo, typeMat);
+    aMesh.position.set(-0.55, 0.31, -0.10);
+    group.add(aMesh);
+
+    const Z = new THREE.Shape();
+    Z.moveTo(-0.42, 0); Z.lineTo(0.42, 0); Z.lineTo(0.42, 0.22);
+    Z.lineTo(-0.10, 1.26); Z.lineTo(0.42, 1.26); Z.lineTo(0.42, 1.48);
+    Z.lineTo(-0.42, 1.48); Z.lineTo(-0.42, 1.27); Z.lineTo(0.10, 0.22); Z.lineTo(-0.42, 0.22); Z.closePath();
+    const zMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(Z, { depth: 0.20, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.025, bevelSegments: 1 }), typeMat);
+    zMesh.position.set(0.35, 0.31, -0.10);
+    group.add(zMesh);
+  }
+
+  _makeEaselSculpture(group) {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8b6848, roughness: 0.75 });
+    const canvasFrame = new THREE.MeshStandardMaterial({ color: 0xfaf8f0, roughness: 0.7 });
+    const legs = [
+      [-0.46, 1.10, 0.02, -0.12],
+      [ 0.46, 1.10, 0.02,  0.12],
+      [ 0.00, 0.82, -0.48, 0.28]
+    ];
+    for (const [x, y, z, tilt] of legs) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.95, 0.075), wood);
+      leg.position.set(x, y, z);
+      leg.rotation.x = tilt;
+      group.add(leg);
+    }
+    const canvas = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.12, 0.10), canvasFrame);
+    canvas.position.set(0, 1.18, 0.12);
+    group.add(canvas);
+
+    const artCanvas = document.createElement('canvas');
+    artCanvas.width = 384; artCanvas.height = 448;
+    const ctx = artCanvas.getContext('2d');
+    ctx.fillStyle = '#f7f3e9'; ctx.fillRect(0, 0, 384, 448);
+    ctx.fillStyle = '#e9a7a0'; ctx.beginPath(); ctx.arc(132, 155, 74, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#91b8a8'; ctx.beginPath(); ctx.moveTo(140, 330); ctx.lineTo(260, 105); ctx.lineTo(330, 330); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e7c66e'; ctx.beginPath(); ctx.arc(260, 240, 48, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#343b38'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(52, 370); ctx.quadraticCurveTo(178, 295, 320, 385); ctx.stroke();
+    const artTexture = new THREE.CanvasTexture(artCanvas);
+    artTexture.colorSpace = THREE.SRGBColorSpace;
+    const artwork = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.98), new THREE.MeshBasicMaterial({ map: artTexture }));
+    artwork.position.set(0, 1.18, 0.176);
+    group.add(artwork);
+
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.08, 0.18), wood);
+    ledge.position.set(0, 0.62, 0.18);
+    group.add(ledge);
+  }
+
+  _makeDollarSculpture(group) {
+    const gold = new THREE.MeshStandardMaterial({ color: 0xc59b45, roughness: 0.34, metalness: 0.62 });
+    const points = [
+      new THREE.Vector3(0.34, 1.38, 0.02),
+      new THREE.Vector3(0.02, 1.52, 0.02),
+      new THREE.Vector3(-0.34, 1.34, 0.02),
+      new THREE.Vector3(-0.28, 1.08, 0.02),
+      new THREE.Vector3(0.22, 0.88, 0.02),
+      new THREE.Vector3(0.34, 0.60, 0.02),
+      new THREE.Vector3(0.14, 0.34, 0.02),
+      new THREE.Vector3(-0.34, 0.42, 0.02)
+    ];
+    const curve = new THREE.CatmullRomCurve3(points);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.105, 8, false), gold));
+
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.72, 0.12), gold);
+    bar.position.set(0, 0.92, -0.02);
+    group.add(bar);
   }
 
   _addCornerPlants(room, W, D) {
@@ -761,7 +1022,7 @@ export class ArchitecturalGallery {
     }
   }
 
-  _addInformationBoard(room, entry, className, roomColor) {
+  _addInformationBoard(room, entry, className, boardColor) {
     const { W, D, exit } = entry;
     // Use a wall without a doorway. The board sits above the artwork sightline.
     let side = exit.side === 'N' ? 'W' : 'N';
@@ -769,8 +1030,6 @@ export class ArchitecturalGallery {
     const boardW = Math.min(5.8, Math.max(3.8, length - 2.0));
     const boardH = 3.25;
     const boardY = 5.45;
-    const boardColor = complementaryPastel(roomColor);
-
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xf7f5ef, roughness: 0.42, metalness: 0.08 });
     const backMat = new THREE.MeshStandardMaterial({ color: 0x4a4944, roughness: 0.55 });
     const board = new THREE.Group();
