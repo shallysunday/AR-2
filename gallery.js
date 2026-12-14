@@ -15,7 +15,6 @@ const MAX_ARTWORKS_3D = 80;
 // Artwork remains in the scene and reloads when the visitor returns to it.
 const ASSET_LOAD_RADIUS = 42;
 const ASSET_UNLOAD_RADIUS = 58;
-const MAX_ACTIVE_3D_MODELS = 8;
 const MAX_CONCURRENT_MODEL_LOADS = 2;
 const MAX_ACTIVE_ART_TEXTURES = 20;
 const MAX_CONCURRENT_ART_TEXTURES = 2;
@@ -651,7 +650,7 @@ export class ArchitecturalGallery {
           this.createWallFramedArtwork(room, slot, art, plaqueGeo, plaqueTextures, artTextureQueue);
           this._addRopeBarrier(room, slot);
         } else {
-          this.createPedestal(room, slot, art, pedestalGeo, pedestalMat, plaqueGeo, plaqueTextures, modelQueue);
+          this.createPedestal(room, slot, art, pedestalGeo, pedestalMat, plaqueGeo, plaqueTextures, modelQueue, i);
         }
       });
 
@@ -1565,7 +1564,7 @@ export class ArchitecturalGallery {
     group.add(artGroup);
   }
 
-  createPedestal(group, slot, art, pedestalGeometry, pedestalMaterial, plaqueGeometry, plaqueCache, modelQueue) {
+  createPedestal(group, slot, art, pedestalGeometry, pedestalMaterial, plaqueGeometry, plaqueCache, modelQueue, roomIndex = -1) {
     const pedestalGroup = new THREE.Group();
     pedestalGroup.position.set(slot.x, 0, slot.z);
     pedestalGroup.rotation.y = slot.yaw;
@@ -1617,7 +1616,7 @@ export class ArchitecturalGallery {
 
     pedestalGroup.add(spotFixture);
 
-    modelQueue.push({ group: pedestalGroup, art, state: 'unloaded' });
+    modelQueue.push({ group: pedestalGroup, art, roomIndex, state: 'unloaded' });
     group.add(pedestalGroup);
   }
 
@@ -1626,6 +1625,25 @@ export class ArchitecturalGallery {
     const dx = this._assetWorldPosition.x - this.playerPos[0];
     const dz = this._assetWorldPosition.z - this.playerPos[1];
     return dx * dx + dz * dz;
+  }
+
+  // walkRects marks room rectangles with their plan-entry index. Corridors do
+  // not have an entry, so this returns -1 while the visitor is between rooms.
+  _currentRoomIndex() {
+    const x = this.playerPos[0];
+    const z = this.playerPos[1];
+    for (const rect of this.walkRects) {
+      if (!Number.isInteger(rect.entry)) continue;
+      if (x >= rect.x0 && x <= rect.x1 && z >= rect.z0 && z <= rect.z1) {
+        return rect.entry;
+      }
+    }
+    return -1;
+  }
+
+  _isTaskInCurrentRoom(task) {
+    const roomIndex = this._currentRoomIndex();
+    return roomIndex >= 0 && task.roomIndex === roomIndex;
   }
 
   _unloadModel(task) {
@@ -1662,32 +1680,35 @@ export class ArchitecturalGallery {
     const loadRadiusSq = ASSET_LOAD_RADIUS * ASSET_LOAD_RADIUS;
     const unloadRadiusSq = ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS;
 
-    // 3D models: retain only the nearest few, and dispose those left behind.
+    // 3D models: keep every artwork in the room the visitor is currently
+    // inside. A global model-count cap caused artworks to disappear when
+    // models from nearby rooms took the available slots. Outside the current
+    // room, proximity still controls loading and unloading to limit memory.
+    const currentRoomIndex = this._currentRoomIndex();
     const modelItems = this._modelTasks
-      .map(task => ({ task, distanceSq: this._taskDistanceSquared(task) }))
-      .sort((a, b) => a.distanceSq - b.distanceSq);
+      .map(task => ({
+        task,
+        distanceSq: this._taskDistanceSquared(task),
+        inCurrentRoom: currentRoomIndex >= 0 && task.roomIndex === currentRoomIndex
+      }))
+      .sort((a, b) => Number(b.inCurrentRoom) - Number(a.inCurrentRoom) || a.distanceSq - b.distanceSq);
 
-    let keptModels = 0;
     for (const item of modelItems) {
       const task = item.task;
       if (task.state !== 'loaded') continue;
-      if (item.distanceSq > unloadRadiusSq || keptModels >= MAX_ACTIVE_3D_MODELS) {
+      if (!item.inCurrentRoom && item.distanceSq > unloadRadiusSq) {
         this._unloadModel(task);
-      } else {
-        keptModels++;
       }
     }
 
-    let activeModels = this._modelTasks.filter(task =>
-      task.state === 'loaded' || task.state === 'loading'
-    ).length;
+    // Concurrency limits download/parse pressure, not the number of artworks
+    // in the current room. As each model finishes, the next nearby one starts.
     let loadingModels = this._modelTasks.filter(task => task.state === 'loading').length;
     for (const item of modelItems) {
-      if (activeModels >= MAX_ACTIVE_3D_MODELS || loadingModels >= MAX_CONCURRENT_MODEL_LOADS) break;
-      if (item.distanceSq > loadRadiusSq || item.task.state !== 'unloaded') continue;
+      if (loadingModels >= MAX_CONCURRENT_MODEL_LOADS) break;
+      if ((!item.inCurrentRoom && item.distanceSq > loadRadiusSq) || item.task.state !== 'unloaded') continue;
       const task = item.task;
       task.state = 'loading';
-      activeModels++;
       loadingModels++;
       this.loadModel(task).then(ok => {
         if (!ok && task.state === 'loading') task.state = 'failed';
@@ -1818,7 +1839,8 @@ export class ArchitecturalGallery {
       task.state = 'unloaded';
       return false;
     }
-    if (this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+    if (!this._isTaskInCurrentRoom(task) &&
+        this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
       release();
       task.state = 'unloaded';
       return false;
@@ -1901,7 +1923,8 @@ export class ArchitecturalGallery {
             model.updateMatrixWorld(true);
 
             // Do not attach a model if the visitor has already moved away.
-            if (this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
+            if (!this._isTaskInCurrentRoom(task) &&
+                this._taskDistanceSquared(task) > ASSET_UNLOAD_RADIUS * ASSET_UNLOAD_RADIUS) {
               disposeObjectResources(model);
               task.state = 'unloaded';
               release();
