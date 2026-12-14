@@ -10,11 +10,12 @@ import {
 const MAX_ARTWORKS_3D = 80;
 
 // Stream expensive assets around the visitor instead of keeping every file in
-// GPU memory for the entire session. Artwork remains in the scene and reloads
-// automatically when the visitor returns to it.
+// GPU memory for the entire session. Keep enough models resident for a full
+// room of 3D artworks (the previous cap of four caused artworks to swap out).
+// Artwork remains in the scene and reloads when the visitor returns to it.
 const ASSET_LOAD_RADIUS = 42;
 const ASSET_UNLOAD_RADIUS = 58;
-const MAX_ACTIVE_3D_MODELS = 4;
+const MAX_ACTIVE_3D_MODELS = 8;
 const MAX_CONCURRENT_MODEL_LOADS = 2;
 const MAX_ACTIVE_ART_TEXTURES = 20;
 const MAX_CONCURRENT_ART_TEXTURES = 2;
