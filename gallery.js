@@ -697,24 +697,19 @@ export class ArchitecturalGallery {
     bench.position.set(x, 0, z);
     bench.rotation.y = yaw;
 
-    const seatMat = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.88, metalness: 0.0 });
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0xddd9d1, roughness: 0.75 });
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x5b5751, roughness: 0.62, metalness: 0.12 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: boardColor, roughness: 0.82, metalness: 0.0 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x77736c, roughness: 0.68, metalness: 0.08 });
 
-    // A clean, flat seat: no backrest, no armrests, and no raised side pieces.
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.18, 0.72), frameMat);
-    frame.position.y = 0.39;
-    bench.add(frame);
-
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.16, 0.76), seatMat);
-    seat.position.y = 0.56;
+    // Deliberately plain bench: one thin, flat slab on four narrow legs.
+    // No cushion, backrest, armrests, side panels, or raised ends.
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.13, 0.56), seatMat);
+    seat.position.y = 0.53;
     bench.add(seat);
 
-    // Four short, understated legs keep the bench visually light.
     for (const side of [-1, 1]) {
       for (const depth of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.09), legMat);
-        leg.position.set(side * 1.12, 0.19, depth * 0.25);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.49, 0.075), legMat);
+        leg.position.set(side * 1.08, 0.265, depth * 0.205);
         bench.add(leg);
       }
     }
@@ -810,19 +805,24 @@ export class ArchitecturalGallery {
   _makeEaselSculpture(group) {
     const wood = new THREE.MeshStandardMaterial({ color: 0x8b6848, roughness: 0.75 });
     const canvasFrame = new THREE.MeshStandardMaterial({ color: 0xfaf8f0, roughness: 0.7 });
-    const legs = [
-      [-0.46, 1.10, 0.02, -0.12],
-      [ 0.46, 1.10, 0.02,  0.12],
-      [ 0.00, 0.82, -0.48, 0.28]
-    ];
-    for (const [x, y, z, tilt] of legs) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.95, 0.075), wood);
-      leg.position.set(x, y, z);
-      leg.rotation.x = tilt;
-      group.add(leg);
+
+    // Keep the easel front perfectly square and upright. Two parallel front
+    // legs and a centered rear support provide stability without a crooked look.
+    for (const x of [-0.52, 0.52]) {
+      const frontLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.95, 0.075), wood);
+      frontLeg.position.set(x, 1.10, 0.10);
+      group.add(frontLeg);
     }
+    const rearLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.78, 0.075), wood);
+    rearLeg.position.set(0, 0.96, -0.48);
+    group.add(rearLeg);
+
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.075, 0.085), wood);
+    topBar.position.set(0, 2.00, 0.10);
+    group.add(topBar);
+
     const canvas = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.12, 0.10), canvasFrame);
-    canvas.position.set(0, 1.18, 0.12);
+    canvas.position.set(0, 1.36, 0.18);
     group.add(canvas);
 
     const artCanvas = document.createElement('canvas');
@@ -836,11 +836,11 @@ export class ArchitecturalGallery {
     const artTexture = new THREE.CanvasTexture(artCanvas);
     artTexture.colorSpace = THREE.SRGBColorSpace;
     const artwork = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.98), new THREE.MeshBasicMaterial({ map: artTexture }));
-    artwork.position.set(0, 1.18, 0.176);
+    artwork.position.set(0, 1.36, 0.236);
     group.add(artwork);
 
-    const ledge = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.08, 0.18), wood);
-    ledge.position.set(0, 0.62, 0.18);
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.075, 0.16), wood);
+    ledge.position.set(0, 0.77, 0.20);
     group.add(ledge);
   }
 
