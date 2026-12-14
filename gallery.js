@@ -1330,12 +1330,20 @@ export class ArchitecturalGallery {
 
   loadModel(group, art) {
     const generation = this._generation;
-    return new Promise(resolve => {
+    return new Promise(async (resolve) => {
+      let url = art.modelUrl;
+      let objectUrl = null;
+      if (!url && !art.is2D && art.id && window.arArchive && typeof window.arArchive.getModel === 'function') {
+        try {
+          const blob = await window.arArchive.getModel(art.id);
+          if (blob) { objectUrl = URL.createObjectURL(blob); url = objectUrl; }
+        } catch { /* fall through to fallback */ }
+      }
+      if (!url) url = 'https://modelviewer.dev/shared-assets/models/Astronaut.glb';
+      const release = () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
       const loader = new GLTFLoader();
-      const url = art.modelUrl || 'https://modelviewer.dev/shared-assets/models/Astronaut.glb';
-
       loader.load(url, gltf => {
-        if (this._generation !== generation) return resolve(false);
+        if (this._generation !== generation) { release(); return resolve(false); }
         try {
           const model = gltf.scene;
           model.updateMatrixWorld(true);
@@ -1349,9 +1357,10 @@ export class ArchitecturalGallery {
           scaledBox.getCenter(center);
           model.position.set(-center.x, 1.1 - scaledBox.min.y, -center.z);
           group.add(model);
+          release();
           resolve(true);
-        } catch { resolve(false); }
-      }, undefined, () => resolve(false));
+        } catch { release(); resolve(false); }
+      }, undefined, () => { release(); resolve(false); });
     });
   }
 

@@ -287,7 +287,7 @@ export function artSlots(e, itemsList) {
       x: 0,
       z: 0,
       yaw: 0,
-      is2D: Boolean(art.is2D || !art.modelUrl || art.type === '2d')
+      is2D: Boolean(art.is2D || art.type === '2d')
     }));
   }
 
@@ -304,7 +304,7 @@ export function artSlots(e, itemsList) {
   const fallbackWalls = wallOrder.filter(w => wallSegs[w]);
 
   itemsList.forEach((art, idx) => {
-    const is2D = Boolean(art.is2D || !art.modelUrl || art.type === '2d');
+    const is2D = Boolean(art.is2D || art.type === '2d');
     const wallPool = availableWalls.length > 0 ? availableWalls : fallbackWalls;
     const targetWall = wallPool[idx % wallPool.length];
     const segs = wallSegs[targetWall] || segments;
