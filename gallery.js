@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   bestPlan, walkRects, artSlots, groupByClass,
   worldOf, rot, DOOR_W, WALL_T, CORR_L
@@ -7,6 +9,12 @@ import {
 
 const MAX_ARTWORKS_3D = 80;
 const CONCURRENT_MODELS = 3;
+
+// model-viewer supports compressed GLB files automatically. Three.js does not:
+// explicitly register the same common geometry decoders for the gallery.
+const galleryDracoLoader = new DRACOLoader();
+galleryDracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+galleryDracoLoader.preload();
 const PLAQUE_W = 0.95, PLAQUE_H = 0.62;
 const TALL_WALL_H = 40;
 
@@ -1328,39 +1336,104 @@ export class ArchitecturalGallery {
     group.add(pedestalGroup);
   }
 
-  loadModel(group, art) {
+  async loadModel(group, art) {
     const generation = this._generation;
-    return new Promise(async (resolve) => {
-      let url = art.modelUrl;
-      let objectUrl = null;
-      if (!url && !art.is2D && art.id && window.arArchive && typeof window.arArchive.getModel === 'function') {
-        try {
-          const blob = await window.arArchive.getModel(art.id);
-          if (blob) { objectUrl = URL.createObjectURL(blob); url = objectUrl; }
-        } catch { /* fall through to fallback */ }
+    let url = art.modelUrl || '';
+    let objectUrl = null;
+
+    // Locally uploaded GLBs are stored in IndexedDB, not in modelUrl.
+    if (!url && !art.is2D && art.id && window.arArchive &&
+        typeof window.arArchive.getModel === 'function') {
+      try {
+        const blob = await window.arArchive.getModel(art.id);
+        if (blob instanceof Blob && blob.size > 0) {
+          objectUrl = URL.createObjectURL(blob);
+          url = objectUrl;
+        }
+      } catch (error) {
+        console.error(`[3D gallery] Could not retrieve "${art.title}" from local storage.`, error);
       }
-      if (!url) url = 'https://modelviewer.dev/shared-assets/models/Astronaut.glb';
-      const release = () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
-      const loader = new GLTFLoader();
-      loader.load(url, gltf => {
-        if (this._generation !== generation) { release(); return resolve(false); }
-        try {
-          const model = gltf.scene;
-          model.updateMatrixWorld(true);
-          const box = new THREE.Box3().setFromObject(model);
-          const size = new THREE.Vector3();
-          box.getSize(size);
-          const maxDim = Math.max(size.x, size.y, size.z);
-          if (maxDim > 0) model.scale.setScalar(1 / maxDim);
-          const scaledBox = new THREE.Box3().setFromObject(model);
-          const center = new THREE.Vector3();
-          scaledBox.getCenter(center);
-          model.position.set(-center.x, 1.1 - scaledBox.min.y, -center.z);
-          group.add(model);
+    }
+
+    const release = () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+    };
+
+    if (!url) {
+      console.error(`[3D gallery] No GLB file is available for "${art.title}" (id: ${art.id}).`);
+      return false;
+    }
+
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(galleryDracoLoader);
+    loader.setMeshoptDecoder(MeshoptDecoder);
+
+    return new Promise(resolve => {
+      loader.load(
+        url,
+        gltf => {
+          if (this._generation !== generation) {
+            release();
+            resolve(false);
+            return;
+          }
+
+          try {
+            const model = gltf.scene;
+            if (!model) throw new Error('The GLB does not contain a scene.');
+
+            // Compute the original bounds, then normalize the model to a
+            // predictable gallery size regardless of its export units.
+            model.updateMatrixWorld(true);
+            const originalBox = new THREE.Box3().setFromObject(model);
+            if (originalBox.isEmpty()) throw new Error('The GLB contains no visible geometry.');
+
+            const originalSize = new THREE.Vector3();
+            originalBox.getSize(originalSize);
+            const maxDim = Math.max(originalSize.x, originalSize.y, originalSize.z);
+            if (!Number.isFinite(maxDim) || maxDim <= 0) {
+              throw new Error('The GLB has invalid or zero-sized geometry.');
+            }
+
+            model.scale.multiplyScalar(1.1 / maxDim);
+            model.updateMatrixWorld(true);
+
+            const normalizedBox = new THREE.Box3().setFromObject(model);
+            if (normalizedBox.isEmpty()) throw new Error('The GLB has no renderable geometry after scaling.');
+
+            const center = new THREE.Vector3();
+            normalizedBox.getCenter(center);
+
+            // Pedestal top is at Y=1.1. Center the model horizontally and
+            // place its lowest point directly on that surface.
+            model.position.x -= center.x;
+            model.position.z -= center.z;
+            model.position.y += 1.1 - normalizedBox.min.y;
+            model.updateMatrixWorld(true);
+
+            group.add(model);
+            release();
+            resolve(true);
+          } catch (error) {
+            console.error(`[3D gallery] Could not prepare "${art.title}" for its pedestal.`, error);
+            release();
+            resolve(false);
+          }
+        },
+        progress => {
+          if (progress && progress.total > 0) {
+            // Keep progress available for debugging without spamming the UI.
+          }
+        },
+        error => {
+          console.error(`[3D gallery] GLB load failed for "${art.title}". URL: ${url}`, error);
           release();
-          resolve(true);
-        } catch { release(); resolve(false); }
-      }, undefined, () => { release(); resolve(false); });
+          resolve(false);
+        }
+      );
     });
   }
 
