@@ -28,7 +28,7 @@ const galleryDracoLoader = new DRACOLoader();
 galleryDracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
 galleryDracoLoader.preload();
 const PLAQUE_W = 0.95, PLAQUE_H = 0.62;
-const TALL_WALL_H = 20;
+const TALL_WALL_H = 10; // Half-height gallery rooms
 
 const CLASS_PASTEL_COLORS = {
   'IL101': '#F8C8DC',
@@ -264,23 +264,120 @@ function makeTunnelGradientTexture(colorA, colorB) {
   return texture;
 }
 
-function makeFloorGridTexture(maxAnisotropy) {
-  const S = 512;
+const FLOOR_TEXTURE_TILE_METERS = 4;
+
+/**
+ * Brown wood plank floor in a 50% staggered / stacked-bond layout.
+ * The texture tile represents a 4m x 4m floor area:
+ * 2m long planks x 0.25m wide, repeated seamlessly.
+ */
+function makeWoodStackedBondTexture(maxAnisotropy) {
+  const S = 1024;
+  const ROWS = 16;
+  const ROW_H = S / ROWS;
+  const PLANK_L = S / 2;
+  const GAP = 3;
   const c = document.createElement('canvas');
-  c.width = S; c.height = S;
+  c.width = S;
+  c.height = S;
   const ctx = c.getContext('2d');
 
-  ctx.fillStyle = '#f5f5f7';
+  // Dark grout beneath the boards.
+  ctx.fillStyle = '#2b1a11';
   ctx.fillRect(0, 0, S, S);
-  ctx.strokeStyle = 'rgba(180, 180, 190, 0.35)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(0, 0, S, S);
 
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = maxAnisotropy || 1;
-  return t;
+  const palette = [
+    ['#74492f', '#8b5b3a', '#68412a'],
+    ['#805034', '#986543', '#70462e'],
+    ['#6c422a', '#845437', '#603923'],
+    ['#895938', '#a16b45', '#76482e'],
+    ['#76472c', '#8c5938', '#633b26'],
+    ['#805236', '#94613f', '#6c432c']
+  ];
+  const mod = (n, m) => ((n % m) + m) % m;
+  const random01 = seed => {
+    const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+    return value - Math.floor(value);
+  };
+
+  for (let row = 0; row < ROWS; row++) {
+    const y = row * ROW_H;
+    // Alternate each course by half a plank for a true stacked-bond pattern.
+    const phase = row % 2 ? PLANK_L / 2 : 0;
+
+    for (let plank = -2; plank <= 4; plank++) {
+      const x = phase + plank * PLANK_L;
+      const variant = mod(row * 3 + mod(plank, 2), palette.length);
+      const [dark, mid, light] = palette[variant];
+
+      const boardGradient = ctx.createLinearGradient(x, y, x + PLANK_L, y + ROW_H);
+      boardGradient.addColorStop(0, dark);
+      boardGradient.addColorStop(0.28, mid);
+      boardGradient.addColorStop(0.58, light);
+      boardGradient.addColorStop(1, dark);
+
+      ctx.fillStyle = boardGradient;
+      ctx.fillRect(x + GAP, y + GAP, PLANK_L - GAP * 2, ROW_H - GAP * 2);
+
+      // Fine longitudinal grain, deterministic so texture edges tile cleanly.
+      for (let grain = 0; grain < 8; grain++) {
+        const seed = row * 997 + mod(plank, 2) * 193 + grain * 37;
+        const gy = y + ROW_H * (0.12 + random01(seed) * 0.76);
+        const gx1 = x + 12 + random01(seed + 1) * 95;
+        const gx2 = Math.min(x + PLANK_L - 8, gx1 + 100 + random01(seed + 2) * 220);
+        ctx.strokeStyle = grain % 3 === 0
+          ? 'rgba(42, 23, 13, 0.20)'
+          : 'rgba(235, 194, 148, 0.10)';
+        ctx.lineWidth = grain % 3 === 0 ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(gx1, gy);
+        ctx.bezierCurveTo(
+          gx1 + 45, gy - 2,
+          gx2 - 45, gy + 2,
+          gx2, gy
+        );
+        ctx.stroke();
+      }
+
+      // Occasional subtle knots keep the boards from looking like flat blocks.
+      if (random01(row * 131 + mod(plank, 2) * 47) > 0.72) {
+        const kx = x + PLANK_L * (0.25 + random01(row * 71 + plank) * 0.5);
+        const ky = y + ROW_H * (0.35 + random01(row * 89 + plank) * 0.3);
+        ctx.strokeStyle = 'rgba(43, 24, 14, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, 13, 3, 0.04, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Soft board-edge highlights and shadows.
+      ctx.fillStyle = 'rgba(238, 197, 151, 0.18)';
+      ctx.fillRect(x + GAP, y + GAP, PLANK_L - GAP * 2, 1);
+      ctx.fillStyle = 'rgba(28, 16, 10, 0.22)';
+      ctx.fillRect(x + GAP, y + ROW_H - GAP - 2, PLANK_L - GAP * 2, 2);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(c);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy || 1;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Keep plank dimensions consistent across rooms and connecting corridors. */
+function applyFloorUVScale(geometry, width, depth) {
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(
+      i,
+      uv.getX(i) * width / FLOOR_TEXTURE_TILE_METERS,
+      uv.getY(i) * depth / FLOOR_TEXTURE_TILE_METERS
+    );
+  }
+  uv.needsUpdate = true;
+  return geometry;
 }
 
 // ─── Wall-mounted class information board ───────────────────────────────────
@@ -576,7 +673,7 @@ export class ArchitecturalGallery {
 
     const floorMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      map: makeFloorGridTexture(Math.min(4, this.renderer.capabilities.getMaxAnisotropy()))
+      map: makeWoodStackedBondTexture(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     });
     const pedestalMat = new THREE.MeshLambertMaterial({ color: 0xfbfaf7 });
 
@@ -606,12 +703,11 @@ export class ArchitecturalGallery {
       room.position.set(entry.P[0], 0, entry.P[1]);
       room.rotation.y = entry.yaw;
 
-      const floorGeo = new THREE.PlaneGeometry(entry.W, entry.D);
-      const floorUV = floorGeo.attributes.uv;
-      for (let u = 0; u < floorUV.count; u++) {
-        floorUV.setXY(u, floorUV.getX(u) * entry.W / 2, floorUV.getY(u) * entry.D / 2);
-      }
-      floorUV.needsUpdate = true;
+      const floorGeo = applyFloorUVScale(
+        new THREE.PlaneGeometry(entry.W, entry.D),
+        entry.W,
+        entry.D
+      );
       const floor = new THREE.Mesh(floorGeo, floorMat);
       floor.rotation.x = -Math.PI / 2;
       room.add(floor);
@@ -700,7 +796,7 @@ export class ArchitecturalGallery {
   createHangingLighting(room, W, D, ceilingHeight) {
     const lightGroup = new THREE.Group();
     // A deliberately long, fine suspension makes the fixture feel connected to the ceiling.
-    const lampY = Math.min(8.6, ceilingHeight - 2.0);
+    const lampY = Math.min(8.6, ceilingHeight * 0.43);
     const cableLength = Math.max(0.5, ceilingHeight - lampY);
 
     const cableMat = new THREE.MeshStandardMaterial({ color: 0x343438, roughness: 0.48, metalness: 0.5 });
@@ -1312,7 +1408,11 @@ export class ArchitecturalGallery {
       group.position.set(corr.E[0], 0, corr.E[1]);
       group.rotation.y = angle;
 
-      const floorGeo = new THREE.PlaneGeometry(DOOR_W, corr.len);
+      const floorGeo = applyFloorUVScale(
+        new THREE.PlaneGeometry(DOOR_W, corr.len),
+        DOOR_W,
+        corr.len
+      );
       const floorMesh = new THREE.Mesh(floorGeo, floorMat);
       floorMesh.rotation.x = -Math.PI / 2;
       floorMesh.position.set(0, 0, corr.len / 2);
