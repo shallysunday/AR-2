@@ -276,23 +276,23 @@ function makeWoodStackedBondTexture(maxAnisotropy) {
   const ROWS = 16;
   const ROW_H = S / ROWS;
   const PLANK_L = S / 2;
-  const GAP = 3;
+  const GAP = 1;
   const c = document.createElement('canvas');
   c.width = S;
   c.height = S;
   const ctx = c.getContext('2d');
 
-  // Dark grout beneath the boards.
-  ctx.fillStyle = '#2b1a11';
+  // Subtle grout beneath the boards.
+  ctx.fillStyle = '#9b8d7b';
   ctx.fillRect(0, 0, S, S);
 
   const palette = [
-    ['#74492f', '#8b5b3a', '#68412a'],
-    ['#805034', '#986543', '#70462e'],
-    ['#6c422a', '#845437', '#603923'],
-    ['#895938', '#a16b45', '#76482e'],
-    ['#76472c', '#8c5938', '#633b26'],
-    ['#805236', '#94613f', '#6c432c']
+    ['#b4a691', '#b9ad99', '#aa9c88'],
+    ['#b9ab96', '#beb09d', '#b0a28f'],
+    ['#ada08d', '#b3a691', '#a29480'],
+    ['#bcaa95', '#c0b29d', '#b1a28e'],
+    ['#b2a38e', '#b7a993', '#a69782'],
+    ['#b6a893', '#bbaf9d', '#aa9c87']
   ];
   const mod = (n, m) => ((n % m) + m) % m;
   const random01 = seed => {
